@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+@theme {
+  --color-langit: #b9d4f0;
+  --color-awan: #fbfdff;
+  --color-kabut: #e4edf8;
+  --color-tinta: #1e2a3a;
+  --color-senja: #f2b8a0;
+  --color-ungu-mimpi: #b7a8e0;
+  --font-display: var(--font-fraunces);
+  --font-sans: var(--font-figtree);
+  --font-mono: var(--font-jetbrains);
+}
+
+body {
+  background: linear-gradient(180deg, #b9d4f0 0%, #dcebf9 45%, #fbfdff 100%);
+  background-attachment: fixed;
+  min-height: 100vh;
+  color: var(--color-tinta);
+}
+
+/* animasi dipegang GSAP (useGSAP + matchMedia untuk reduced-motion) */

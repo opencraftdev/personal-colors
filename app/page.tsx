@@ -148,6 +148,33 @@ export default function Home() {
     { scope: mainRef, dependencies: [copyIdx, phase] }
   );
 
+  // Analisis dari data URL foto — dipakai handleFile & tombol "Coba lagi".
+  const runAnalysis = (dataUrl: string) => {
+    setPhoto(dataUrl);
+    setPhase("analyzing");
+    setCopyIdx(0);
+    setUploadError("");
+    (async () => {
+      // Ukur warna dari wajah (Opsi B). Apa pun yang gagal → null → server
+      // pakai jalur pure-LLM. face-api di-import di sini agar lazy.
+      const anchors = await measureAnchors(dataUrl);
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: dataUrl, anchors }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        throw new Error(json.message ?? "Analisis gagal — coba lagi sebentar lagi.");
+      }
+      setResult(json as Analysis);
+      setPhase("result");
+    })().catch((e: Error) => {
+      setUploadError(e.message);
+      setPhase("idle");
+    });
+  };
+
   const handleFile = (file: File | undefined) => {
     if (!file) {
       setUploadError("Fotonya tidak terbaca — coba klik “pilih file”, atau drag dari Finder (bukan dari aplikasi Photos).");
@@ -159,25 +186,7 @@ export default function Home() {
     }
     setUploadError("");
     toCompressedDataUrl(file)
-      .then(async (dataUrl) => {
-        setPhoto(dataUrl);
-        setPhase("analyzing");
-        setCopyIdx(0);
-        // Ukur warna dari wajah (Opsi B). Apa pun yang gagal → null → server
-        // pakai jalur pure-LLM. face-api di-import di sini agar lazy.
-        const anchors = await measureAnchors(dataUrl);
-        const res = await fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: dataUrl, anchors }),
-        });
-        const json = await res.json();
-        if (!res.ok || json.error) {
-          throw new Error(json.message ?? "Analisis gagal — coba upload ulang fotomu.");
-        }
-        setResult(json as Analysis);
-        setPhase("result");
-      })
+      .then(runAnalysis)
       .catch((e: Error) => {
         setUploadError(e.message);
         setPhase("idle");
@@ -256,13 +265,38 @@ export default function Home() {
             />
           </label>
 
+          {/* Kamera langsung (mobile). Dropzone di atas tetap untuk galeri/OOTD. */}
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/70 bg-white/50 px-5 py-2.5 text-sm font-semibold backdrop-blur-md transition hover:bg-white/70 focus-within:ring-2 focus-within:ring-ungu-mimpi">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+              <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" strokeLinejoin="round" />
+              <circle cx="12" cy="13" r="3.2" />
+            </svg>
+            Ambil selfie
+            <input
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="sr-only"
+              onChange={(e) => handleFile(e.target.files?.[0])}
+            />
+          </label>
+
           {uploadError && (
-            <p
+            <div
               role="alert"
-              className="max-w-md rounded-2xl border border-senja bg-white/70 px-4 py-3 text-sm text-tinta backdrop-blur-md"
+              className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-senja bg-white/70 px-4 py-3 text-sm text-tinta backdrop-blur-md"
             >
-              {uploadError}
-            </p>
+              <p className="m-0">{uploadError}</p>
+              {photo && (
+                <button
+                  type="button"
+                  onClick={() => runAnalysis(photo)}
+                  className="rounded-full bg-tinta px-5 py-2 text-xs font-semibold text-awan shadow transition hover:bg-tinta/85 focus-visible:ring-2 focus-visible:ring-ungu-mimpi"
+                >
+                  Coba lagi dengan foto yang sama
+                </button>
+              )}
+            </div>
           )}
 
           <p className="hero-privacy text-xs text-tinta/50">

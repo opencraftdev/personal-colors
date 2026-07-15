@@ -31,6 +31,19 @@ function toCompressedDataUrl(file: File): Promise<string> {
 
 gsap.registerPlugin(useGSAP);
 
+// Ukur anchor wajah dari data URL. Lazy-import face-api; null kalau apa pun gagal.
+async function measureAnchors(dataUrl: string) {
+  try {
+    const { computeAnchors } = await import("@/lib/faceAnchors");
+    const img = new Image();
+    img.src = dataUrl;
+    await img.decode();
+    return await computeAnchors(img);
+  } catch {
+    return null;
+  }
+}
+
 type Phase = "idle" | "analyzing" | "result";
 
 const ANALYZING_COPY = [
@@ -146,17 +159,18 @@ export default function Home() {
     }
     setUploadError("");
     toCompressedDataUrl(file)
-      .then((dataUrl) => {
+      .then(async (dataUrl) => {
         setPhoto(dataUrl);
         setPhase("analyzing");
         setCopyIdx(0);
-        return fetch("/api/analyze", {
+        // Ukur warna dari wajah (Opsi B). Apa pun yang gagal → null → server
+        // pakai jalur pure-LLM. face-api di-import di sini agar lazy.
+        const anchors = await measureAnchors(dataUrl);
+        const res = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: dataUrl }),
+          body: JSON.stringify({ image: dataUrl, anchors }),
         });
-      })
-      .then(async (res) => {
         const json = await res.json();
         if (!res.ok || json.error) {
           throw new Error(json.message ?? "Analisis gagal — coba upload ulang fotomu.");

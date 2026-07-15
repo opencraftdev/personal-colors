@@ -5,7 +5,7 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import Clouds, { CloudShape } from "@/components/Clouds";
 import Report from "@/components/Report";
-import type { Analysis } from "@/lib/analysis";
+import type { Analysis, FaceAnchors } from "@/lib/analysis";
 
 // Kecilkan foto di client (max 1024px, JPEG) sebelum dikirim ke analis.
 function toCompressedDataUrl(file: File): Promise<string> {
@@ -52,6 +52,13 @@ const ANALYZING_COPY = [
   "Meracik palet warnamu…",
 ];
 
+// Label Indonesia untuk fakta terukur (Opsi B) yang ditampilkan saat analyzing.
+const UNDERTONE_ID: Record<string, string> = { warm: "Hangat", cool: "Dingin", neutral: "Netral" };
+const DEPTH_ID: Record<string, string> = {
+  "very light": "Sangat terang", light: "Terang", intermediate: "Medium",
+  tan: "Sawo matang", brown: "Coklat", dark: "Gelap",
+};
+
 // Foto real dari fotografer Indonesia di Pexels; nama & cerita ilustratif.
 const TESTIMONIALS = [
   { src: "https://images.pexels.com/photos/6682470/pexels-photo-6682470.jpeg?auto=compress&cs=tinysrgb&h=500", name: "Nadira", season: "Bright Spring", dot: "#f4a259", h: "h-64", quote: "Selama ini ngerasa pucat pakai pastel — ternyata aku butuh warna cerah. Se-akurat itu." },
@@ -68,6 +75,7 @@ export default function Home() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [photo, setPhoto] = useState<string>("");
   const [result, setResult] = useState<Analysis | null>(null);
+  const [anchors, setAnchors] = useState<FaceAnchors | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [copyIdx, setCopyIdx] = useState(0);
@@ -154,10 +162,12 @@ export default function Home() {
     setPhase("analyzing");
     setCopyIdx(0);
     setUploadError("");
+    setAnchors(null);
     (async () => {
       // Ukur warna dari wajah (Opsi B). Apa pun yang gagal → null → server
       // pakai jalur pure-LLM. face-api di-import di sini agar lazy.
       const anchors = await measureAnchors(dataUrl);
+      setAnchors(anchors); // tampilkan fakta terukur instan sementara LLM meracik palet
       const res = await fetch("/api/analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -197,6 +207,7 @@ export default function Home() {
     setPhase("idle");
     setPhoto("");
     setResult(null);
+    setAnchors(null);
     if (inputRef.current) inputRef.current.value = "";
   };
 
@@ -493,6 +504,48 @@ export default function Home() {
           <p className="-mt-4 text-xs text-tinta/50">
             Analisis mendalam oleh AI — biasanya 1–2 menit
           </p>
+
+          {/* Fakta terukur dari wajah muncul instan (~1–2s), jauh sebelum palet siap. */}
+          {anchors && (
+            <div className="w-full max-w-sm rounded-3xl border border-kabut bg-white/60 p-5 text-left shadow-[0_8px_40px_-12px_rgba(30,42,58,0.14)] backdrop-blur-md">
+              <p className="text-center text-[11px] font-semibold uppercase tracking-[0.16em] text-tinta/50">
+                Sudah terbaca dari wajahmu
+              </p>
+              <dl className="mt-4 grid grid-cols-2 gap-3">
+                <div className="flex items-center gap-2.5 rounded-2xl bg-awan/70 p-3">
+                  <span
+                    className="h-8 w-8 shrink-0 rounded-full shadow-[inset_0_-2px_5px_rgba(30,42,58,0.2)]"
+                    style={{ background: `radial-gradient(circle at 32% 28%, color-mix(in srgb, ${anchors.skin.hex} 60%, white), ${anchors.skin.hex} 72%)` }}
+                  />
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Skin tone</dt>
+                    <dd className="font-mono text-[11px] text-tinta/70">{anchors.skin.hex}</dd>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5 rounded-2xl bg-awan/70 p-3">
+                  <span
+                    className="h-8 w-8 shrink-0 rounded-full shadow-[inset_0_-2px_5px_rgba(30,42,58,0.2)]"
+                    style={{ background: `radial-gradient(circle at 32% 28%, color-mix(in srgb, ${anchors.eyeHex} 55%, white), ${anchors.eyeHex} 72%)` }}
+                  />
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Warna mata</dt>
+                    <dd className="font-mono text-[11px] text-tinta/70">{anchors.eyeHex}</dd>
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-awan/70 p-3">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Undertone</dt>
+                  <dd className="text-sm font-medium">{UNDERTONE_ID[anchors.undertone] ?? anchors.undertone}</dd>
+                </div>
+                <div className="rounded-2xl bg-awan/70 p-3">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Kedalaman</dt>
+                  <dd className="text-sm font-medium">{DEPTH_ID[anchors.depth] ?? anchors.depth}</dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-center text-[11px] text-tinta/55">
+                …sekarang meracik palet lengkapmu dari sini.
+              </p>
+            </div>
+          )}
         </section>
       )}
 

@@ -1,6 +1,20 @@
 export type Swatch = { name: string; hex: string; tag?: "day" | "night" };
 export type AvoidSwatch = Swatch & { reason: string };
 
+// Hasil pengukuran warna dari piksel wajah (Opsi B). Dikirim ke /api/analyze
+// sebagai ground truth. null kalau wajah tak terdeteksi → fallback pure-LLM.
+export type FaceAnchors = {
+  skin: { hex: string; L: number; a: number; b: number };
+  ita: number;
+  depth: string; // very light | light | intermediate | tan | brown | dark
+  undertone: "warm" | "neutral" | "cool";
+  undertoneHue: number;
+  eyeHex: string;
+  contrast: "low" | "medium" | "high";
+  whiteBalanced: boolean; // apakah koreksi WB via sklera diterapkan
+  detectionScore: number;
+};
+
 export type Analysis = {
   season: string;
   seasonLabel: string;

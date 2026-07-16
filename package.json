@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
+    "@vladmandic/face-api": "^1.7.15",
     "gsap": "^3.15.0",
     "html-to-image": "^1.11.13",
     "next": "16.2.10",

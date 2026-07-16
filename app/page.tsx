@@ -5,7 +5,7 @@ import gsap from "gsap";
 import { useGSAP } from "@gsap/react";
 import Clouds, { CloudShape } from "@/components/Clouds";
 import Report from "@/components/Report";
-import type { Analysis } from "@/lib/analysis";
+import type { Analysis, FaceAnchors } from "@/lib/analysis";
 
 // Kecilkan foto di client (max 1024px, JPEG) sebelum dikirim ke analis.
 function toCompressedDataUrl(file: File): Promise<string> {
@@ -31,6 +31,19 @@ function toCompressedDataUrl(file: File): Promise<string> {
 
 gsap.registerPlugin(useGSAP);
 
+// Ukur anchor wajah dari data URL. Lazy-import face-api; null kalau apa pun gagal.
+async function measureAnchors(dataUrl: string) {
+  try {
+    const { computeAnchors } = await import("@/lib/faceAnchors");
+    const img = new Image();
+    img.src = dataUrl;
+    await img.decode();
+    return await computeAnchors(img);
+  } catch {
+    return null;
+  }
+}
+
 type Phase = "idle" | "analyzing" | "result";
 
 const ANALYZING_COPY = [
@@ -38,6 +51,13 @@ const ANALYZING_COPY = [
   "Mencocokkan season-mu…",
   "Meracik palet warnamu…",
 ];
+
+// Label Indonesia untuk fakta terukur (Opsi B) yang ditampilkan saat analyzing.
+const UNDERTONE_ID: Record<string, string> = { warm: "Hangat", cool: "Dingin", neutral: "Netral" };
+const DEPTH_ID: Record<string, string> = {
+  "very light": "Sangat terang", light: "Terang", intermediate: "Medium",
+  tan: "Sawo matang", brown: "Coklat", dark: "Gelap",
+};
 
 // Foto real dari fotografer Indonesia di Pexels; nama & cerita ilustratif.
 const TESTIMONIALS = [
@@ -55,6 +75,7 @@ export default function Home() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [photo, setPhoto] = useState<string>("");
   const [result, setResult] = useState<Analysis | null>(null);
+  const [anchors, setAnchors] = useState<FaceAnchors | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [copyIdx, setCopyIdx] = useState(0);
@@ -92,6 +113,16 @@ export default function Home() {
           yoyo: true,
           ease: "sine.inOut",
         });
+
+      // Failsafe: kalau rAF tak jalan (tab di-render hidden / di-load di background),
+      // tween di atas menaruh state 'from' (hidden) tapi tak pernah maju → dropzone
+      // stuck tak terlihat. Setelah durasi intro, paksa elemen ke keadaan terlihat.
+      const failsafe = setTimeout(() => {
+        gsap.set([".hero-line", ".hero-sub", ".hero-drop", ".hero-privacy"], {
+          autoAlpha: 1, yPercent: 0, y: 0, scale: 1,
+        });
+      }, 1600);
+      return () => clearTimeout(failsafe);
     },
     { scope: mainRef, dependencies: [phase], revertOnUpdate: true }
   );
@@ -135,6 +166,35 @@ export default function Home() {
     { scope: mainRef, dependencies: [copyIdx, phase] }
   );
 
+  // Analisis dari data URL foto — dipakai handleFile & tombol "Coba lagi".
+  const runAnalysis = (dataUrl: string) => {
+    setPhoto(dataUrl);
+    setPhase("analyzing");
+    setCopyIdx(0);
+    setUploadError("");
+    setAnchors(null);
+    (async () => {
+      // Ukur warna dari wajah (Opsi B). Apa pun yang gagal → null → server
+      // pakai jalur pure-LLM. face-api di-import di sini agar lazy.
+      const anchors = await measureAnchors(dataUrl);
+      setAnchors(anchors); // tampilkan fakta terukur instan sementara LLM meracik palet
+      const res = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image: dataUrl, anchors }),
+      });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        throw new Error(json.message ?? "Analisis gagal — coba lagi sebentar lagi.");
+      }
+      setResult(json as Analysis);
+      setPhase("result");
+    })().catch((e: Error) => {
+      setUploadError(e.message);
+      setPhase("idle");
+    });
+  };
+
   const handleFile = (file: File | undefined) => {
     if (!file) {
       setUploadError("Fotonya tidak terbaca — coba klik “pilih file”, atau drag dari Finder (bukan dari aplikasi Photos).");
@@ -146,24 +206,7 @@ export default function Home() {
     }
     setUploadError("");
     toCompressedDataUrl(file)
-      .then((dataUrl) => {
-        setPhoto(dataUrl);
-        setPhase("analyzing");
-        setCopyIdx(0);
-        return fetch("/api/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ image: dataUrl }),
-        });
-      })
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok || json.error) {
-          throw new Error(json.message ?? "Analisis gagal — coba upload ulang fotomu.");
-        }
-        setResult(json as Analysis);
-        setPhase("result");
-      })
+      .then(runAnalysis)
       .catch((e: Error) => {
         setUploadError(e.message);
         setPhase("idle");
@@ -174,6 +217,7 @@ export default function Home() {
     setPhase("idle");
     setPhoto("");
     setResult(null);
+    setAnchors(null);
     if (inputRef.current) inputRef.current.value = "";
   };
 
@@ -242,13 +286,38 @@ export default function Home() {
             />
           </label>
 
+          {/* Kamera langsung (mobile). Dropzone di atas tetap untuk galeri/OOTD. */}
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-white/70 bg-white/50 px-5 py-2.5 text-sm font-semibold backdrop-blur-md transition hover:bg-white/70 focus-within:ring-2 focus-within:ring-ungu-mimpi">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+              <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" strokeLinejoin="round" />
+              <circle cx="12" cy="13" r="3.2" />
+            </svg>
+            Ambil selfie
+            <input
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="sr-only"
+              onChange={(e) => handleFile(e.target.files?.[0])}
+            />
+          </label>
+
           {uploadError && (
-            <p
+            <div
               role="alert"
-              className="max-w-md rounded-2xl border border-senja bg-white/70 px-4 py-3 text-sm text-tinta backdrop-blur-md"
+              className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-senja bg-white/70 px-4 py-3 text-sm text-tinta backdrop-blur-md"
             >
-              {uploadError}
-            </p>
+              <p className="m-0">{uploadError}</p>
+              {photo && (
+                <button
+                  type="button"
+                  onClick={() => runAnalysis(photo)}
+                  className="rounded-full bg-tinta px-5 py-2 text-xs font-semibold text-awan shadow transition hover:bg-tinta/85 focus-visible:ring-2 focus-visible:ring-ungu-mimpi"
+                >
+                  Coba lagi dengan foto yang sama
+                </button>
+              )}
+            </div>
           )}
 
           <p className="hero-privacy text-xs text-tinta/50">
@@ -445,6 +514,48 @@ export default function Home() {
           <p className="-mt-4 text-xs text-tinta/50">
             Analisis mendalam oleh AI — biasanya 1–2 menit
           </p>
+
+          {/* Fakta terukur dari wajah muncul instan (~1–2s), jauh sebelum palet siap. */}
+          {anchors && (
+            <div className="w-full max-w-sm rounded-3xl border border-kabut bg-white/60 p-5 text-left shadow-[0_8px_40px_-12px_rgba(30,42,58,0.14)] backdrop-blur-md">
+              <p className="text-center text-[11px] font-semibold uppercase tracking-[0.16em] text-tinta/50">
+                Sudah terbaca dari wajahmu
+              </p>
+              <dl className="mt-4 grid grid-cols-2 gap-3">
+                <div className="flex items-center gap-2.5 rounded-2xl bg-awan/70 p-3">
+                  <span
+                    className="h-8 w-8 shrink-0 rounded-full shadow-[inset_0_-2px_5px_rgba(30,42,58,0.2)]"
+                    style={{ background: `radial-gradient(circle at 32% 28%, color-mix(in srgb, ${anchors.skin.hex} 60%, white), ${anchors.skin.hex} 72%)` }}
+                  />
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Skin tone</dt>
+                    <dd className="font-mono text-[11px] text-tinta/70">{anchors.skin.hex}</dd>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5 rounded-2xl bg-awan/70 p-3">
+                  <span
+                    className="h-8 w-8 shrink-0 rounded-full shadow-[inset_0_-2px_5px_rgba(30,42,58,0.2)]"
+                    style={{ background: `radial-gradient(circle at 32% 28%, color-mix(in srgb, ${anchors.eyeHex} 55%, white), ${anchors.eyeHex} 72%)` }}
+                  />
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Warna mata</dt>
+                    <dd className="font-mono text-[11px] text-tinta/70">{anchors.eyeHex}</dd>
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-awan/70 p-3">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Undertone</dt>
+                  <dd className="text-sm font-medium">{UNDERTONE_ID[anchors.undertone] ?? anchors.undertone}</dd>
+                </div>
+                <div className="rounded-2xl bg-awan/70 p-3">
+                  <dt className="text-[10px] font-semibold uppercase tracking-wide text-tinta/50">Kedalaman</dt>
+                  <dd className="text-sm font-medium">{DEPTH_ID[anchors.depth] ?? anchors.depth}</dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-center text-[11px] text-tinta/55">
+                …sekarang meracik palet lengkapmu dari sini.
+              </p>
+            </div>
+          )}
         </section>
       )}
 

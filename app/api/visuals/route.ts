@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Analysis, Swatch } from "@/lib/analysis";
+import { rgb, hueWord, photoColorScore } from "@/lib/color";
 
 // Produk makeup real (Makeup API, gratis tanpa key) + foto stock real (Pexels).
 // Semua di-cache in-memory: data makeup statis, foto di-cache 1 jam per query.
@@ -47,13 +48,6 @@ async function makeupProducts(type: string): Promise<MakeupApiProduct[]> {
   } catch {
     return [];
   }
-}
-
-function rgb(hex: string): [number, number, number] | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
-  return [n >> 16, (n >> 8) & 255, n & 255];
 }
 
 function dist(a: string, b: string) {
@@ -106,15 +100,18 @@ async function pickProducts(
     .filter((s) => s.best.d < Infinity)
     .sort((a, b) => Number(b.known) - Number(a.known) || a.best.d - b.best.d);
 
+  // Dataset makeup-api ~85-95% gambar mati → cek aliveness BERURUTAN dulu bikin
+  // endpoint lambat & strip sering kosong. Cek pool teratas SEKALIGUS (paralel),
+  // baru ambil n pertama yang hidup dengan brand bervariasi.
+  const pool = scored.slice(0, 40).map((s) => ({ ...s, image: s.p.image_link!.replace(/^http:/, "https:") }));
+  const alive = await Promise.all(pool.map((s) => imageAlive(s.image)));
+
   const out: Product[] = [];
   const seenBrand = new Set<string>();
-  let attempts = 0;
-  for (const { p, best } of scored) {
-    if (out.length >= n || attempts >= n * 8) break;
+  for (let i = 0; i < pool.length && out.length < n; i++) {
+    if (!alive[i]) continue;
+    const { p, best, image } = pool[i];
     if (seenBrand.has(p.brand!)) continue; // variasi brand biar nggak 3 produk merek sama
-    const image = p.image_link!.replace(/^http:/, "https:");
-    attempts++;
-    if (!(await imageAlive(image))) continue;
     seenBrand.add(p.brand!);
     out.push({
       brand: p.brand!,
@@ -283,14 +280,23 @@ async function searchPhotos(
   pixabayQuery?: string,
   n = 4
 ): Promise<Photo[]> {
+  // Suntikkan nama warna ke query supaya SUBJEK foto benar-benar sewarna
+  // rekomendasi (mis. "pink hijab"), bukan sekadar rata-rata piksel yang mirip.
+  const word = color ? hueWord(color) : undefined;
+  const withColor = (q: string) => (word ? `${word} ${q}` : q);
+  // Pexels hanya memfilter lewat NAMA warna (hex diabaikan diam-diam); samakan kosakata.
+  const PEXELS_ALIAS: Record<string, string> = { teal: "turquoise", purple: "violet" };
+  const pexelsColor = word ? PEXELS_ALIAS[word] ?? word : undefined;
   const results = await Promise.all([
-    pexelsRaw(query, color),
-    unsplashRaw(query, color),
-    pixabayRaw(pixabayQuery ?? query),
+    pexelsRaw(withColor(query), pexelsColor),
+    unsplashRaw(withColor(query), color),
+    pixabayRaw(withColor(pixabayQuery ?? query)),
   ]);
   const lists = results
     .map((list) =>
-      color ? [...list].sort((a, b) => dist(a.avg ?? "", color) - dist(b.avg ?? "", color)) : list
+      color
+        ? [...list].sort((a, b) => photoColorScore(a.avg, color) - photoColorScore(b.avg, color))
+        : list
     )
     .filter((list) => list.length);
   const out: RawPhoto[] = [];

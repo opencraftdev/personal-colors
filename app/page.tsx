@@ -113,6 +113,16 @@ export default function Home() {
           yoyo: true,
           ease: "sine.inOut",
         });
+
+      // Failsafe: kalau rAF tak jalan (tab di-render hidden / di-load di background),
+      // tween di atas menaruh state 'from' (hidden) tapi tak pernah maju → dropzone
+      // stuck tak terlihat. Setelah durasi intro, paksa elemen ke keadaan terlihat.
+      const failsafe = setTimeout(() => {
+        gsap.set([".hero-line", ".hero-sub", ".hero-drop", ".hero-privacy"], {
+          autoAlpha: 1, yPercent: 0, y: 0, scale: 1,
+        });
+      }, 1600);
+      return () => clearTimeout(failsafe);
     },
     { scope: mainRef, dependencies: [phase], revertOnUpdate: true }
   );
